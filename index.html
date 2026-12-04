@@ -391,12 +391,14 @@ body{
 
 .row>*{flex:1}
 
-.modal input{
+.modal input,.modal select{
   width:100%;
   padding:11px;
   border:1px solid var(--line);
   border-radius:10px;
   margin:8px 0;
+  background:#fff;
+  font:inherit;
 }
 
 .auth-screen{
@@ -975,6 +977,31 @@ body{
 
 <div
   class="modal"
+  id="editEntryModal"
+>
+  <div class="modal-card">
+    <h2 id="editEntryTitle">Editar lançamento</h2>
+    <label for="editEntryDesc">Descrição</label>
+    <input id="editEntryDesc" type="text" maxlength="120">
+    <label for="editEntryAmount">Valor (R$)</label>
+    <input id="editEntryAmount" type="number" min="0.01" step="0.01">
+    <label for="editEntryMethod">Forma de pagamento</label>
+    <select id="editEntryMethod">
+      <option value="pix">Pix</option>
+      <option value="debit">Débito</option>
+      <option value="cash">Dinheiro</option>
+      <option value="credit">Cartão de crédito</option>
+    </select>
+    <div class="hint">O mês, o tipo do lançamento e o status de pagamento serão mantidos. O saldo e a fatura serão recalculados automaticamente.</div>
+    <div class="row">
+      <button class="btn btn-muted" id="cancelEntryEdit">Cancelar</button>
+      <button class="btn btn-primary" id="saveEntryEdit">Salvar alterações</button>
+    </div>
+  </div>
+</div>
+
+<div
+  class="modal"
   id="balanceModal"
 >
 
@@ -1407,6 +1434,8 @@ new Date(
   today.getMonth(),
   1
 );
+
+let editingEntry = null;
 
 
 let txCollapsed =
@@ -3088,6 +3117,78 @@ function toggleBillPaid(id){
 }
 
 
+function editEntry(type,id){
+  const entry = type === 'bill'
+    ? state.bills.find(x=>x.id === id)
+    : state.transactions.find(x=>x.id === id);
+
+  if(!entry) return;
+
+  editingEntry = {type,id};
+
+  document.getElementById('editEntryTitle').textContent =
+    type === 'bill' ? 'Editar conta a pagar' : 'Editar lançamento';
+
+  document.getElementById('editEntryDesc').value = entry.desc || '';
+  document.getElementById('editEntryAmount').value = Number(entry.amount || 0);
+
+  const methodSelect = document.getElementById('editEntryMethod');
+  const method = type === 'bill' ? billMethod(entry) : (entry.method || 'pix');
+
+  [...methodSelect.options].forEach(option=>{
+    option.disabled = type === 'bill'
+      ? !['pix','credit'].includes(option.value)
+      : (entry.type === 'income' && option.value !== 'pix');
+    option.hidden = option.disabled;
+  });
+
+  methodSelect.value = method;
+  methodSelect.disabled = type === 'transaction' && entry.type === 'income';
+
+  document.getElementById('editEntryModal').classList.add('open');
+}
+
+function closeEntryEdit(){
+  document.getElementById('editEntryModal').classList.remove('open');
+  editingEntry = null;
+}
+
+document.getElementById('cancelEntryEdit').onclick = closeEntryEdit;
+
+document.getElementById('saveEntryEdit').onclick = ()=>{
+  if(!editingEntry) return;
+
+  const desc = document.getElementById('editEntryDesc').value.trim();
+  const amount = Number(document.getElementById('editEntryAmount').value);
+  const method = document.getElementById('editEntryMethod').value;
+
+  if(!desc || !Number.isFinite(amount) || amount <= 0){
+    alert('Informe uma descrição e um valor maior que zero.');
+    return;
+  }
+
+  const entry = editingEntry.type === 'bill'
+    ? state.bills.find(x=>x.id === editingEntry.id)
+    : state.transactions.find(x=>x.id === editingEntry.id);
+
+  if(!entry){
+    closeEntryEdit();
+    return;
+  }
+
+  entry.desc = desc;
+  entry.amount = amount;
+
+  if(editingEntry.type === 'bill'){
+    entry.method = method === 'credit' ? 'credit' : 'pix';
+  }else if(entry.type !== 'income'){
+    entry.method = method;
+  }
+
+  closeEntryEdit();
+  save();
+};
+
 function deleteTransaction(id){
 
   const transaction =
@@ -3506,6 +3607,14 @@ function render(){
           <div class="item-actions">
 
             <button
+              class="icon-btn"
+              data-edit-tx="${transaction.id}"
+              title="Editar lançamento"
+            >
+              ✏️
+            </button>
+
+            <button
               class="icon-btn repeat-icon"
               data-repeat-tx="${transaction.id}"
               title="Repetir no próximo mês"
@@ -3626,6 +3735,14 @@ function render(){
           <div class="bill-actions">
 
             <button
+              class="icon-btn"
+              data-edit-bill="${bill.id}"
+              title="Editar conta"
+            >
+              ✏️
+            </button>
+
+            <button
               class="btn ${
                 bill.paidAt
                 ?
@@ -3678,6 +3795,28 @@ function render(){
     }
   );
 
+
+  list
+  .querySelectorAll(
+    '[data-edit-tx]'
+  )
+  .forEach(
+    button=>{
+      button.onclick =
+      ()=>editEntry('transaction',button.dataset.editTx);
+    }
+  );
+
+  list
+  .querySelectorAll(
+    '[data-edit-bill]'
+  )
+  .forEach(
+    button=>{
+      button.onclick =
+      ()=>editEntry('bill',button.dataset.editBill);
+    }
+  );
 
   list
   .querySelectorAll(
@@ -4722,7 +4861,7 @@ if(
         await navigator
         .serviceWorker
         .register(
-          './sw.js?v=7',
+          './sw.js?v=8',
           {
             updateViaCache:
             'none'
